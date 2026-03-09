@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
@@ -12,7 +12,14 @@ import {
   Button,
   Group,
   LoadingOverlay,
+  Paper,
+  Text,
+  Stack,
+  Divider,
+  Badge,
+  Box,
 } from "@mantine/core";
+import { IconChevronRight, IconUser } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import {
@@ -25,11 +32,45 @@ import { Position } from "../types/position";
 
 const schema = yup.object().shape({
   name: yup.string().required("Position name is required").min(2),
-  description: yup.string().nullable(),
-  parentId: yup.string().nullable(),
+  description: yup.string().nullable().default(""),
+  parentId: yup.string().nullable().default(null),
 });
 
-type PositionFormValues = yup.InferType<typeof schema>;
+/** Form shape: name required, description and parentId optional/nullable */
+interface PositionFormValues {
+  name: string;
+  description: string | null;
+  parentId: string | null;
+}
+
+/** Flatten tree to all positions recursively for Select options */
+function flattenTree(positions: Position[]): Position[] {
+  const result: Position[] = [];
+  function walk(nodes: Position[]) {
+    for (const node of nodes) {
+      result.push(node);
+      if (node.children?.length) walk(node.children);
+    }
+  }
+  walk(positions);
+  return result;
+}
+
+/** Get hierarchy path from root to target position (e.g. ["CEO", "CTO", "Project Manager"]) */
+function getHierarchyPath(positions: Position[], targetId: string): string[] {
+  function walk(nodes: Position[], path: string[]): string[] | null {
+    for (const node of nodes) {
+      const currentPath = [...path, node.name];
+      if (node.id === targetId) return currentPath;
+      if (node.children?.length) {
+        const found = walk(node.children, currentPath);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+  return walk(positions, []) ?? [];
+}
 
 interface PositionFormModalProps {
   opened: boolean;
@@ -45,20 +86,29 @@ export default function PositionFormModal({
   const dispatch = useAppDispatch();
   const { tree, status } = useAppSelector((state) => state.positions);
 
+  const flatPositions = flattenTree(tree);
+  const hierarchyPath = useMemo(
+    () => (position ? getHierarchyPath(tree, position.id) : []),
+    [tree, position],
+  );
+
   const {
     register,
     handleSubmit,
     formState: { errors },
     reset,
     setValue,
+    watch,
   } = useForm<PositionFormValues>({
-    resolver: yupResolver(schema),
+    resolver: yupResolver(schema) as import("react-hook-form").Resolver<PositionFormValues>,
     defaultValues: {
       name: "",
-      description: "",
+      description: null,
       parentId: null,
     },
   });
+
+  const parentId = watch("parentId");
 
   useEffect(() => {
     if (opened) {
@@ -66,7 +116,7 @@ export default function PositionFormModal({
         reset({
           name: position.name,
           description: position.description || "",
-          parentId: position.parent?.id || null,
+          parentId: position.parent?.id ?? null,
         });
       } else {
         reset({
@@ -78,17 +128,36 @@ export default function PositionFormModal({
     }
   }, [opened, position, reset]);
 
+  const parentOptions = flatPositions
+    .filter((p) => p.id !== position?.id)
+    .map((p) => ({
+      value: p.id,
+      label: p.parent ? `${p.name} (${p.parent.name})` : `${p.name} (Root)`,
+    }));
+
   const onSubmit = async (values: PositionFormValues) => {
     try {
       if (position) {
-        await dispatch(updatePosition({ id: position.id, ...values })).unwrap();
+        const payload = {
+          id: position.id,
+          name: values.name,
+          description: values.description ?? undefined,
+          parentId: values.parentId ?? undefined,
+        };
+        await dispatch(updatePosition(payload)).unwrap();
         notifications.show({
           title: "Success",
           message: "Position updated",
           color: "green",
         });
       } else {
-        await dispatch(createPosition(values)).unwrap();
+        await dispatch(
+          createPosition({
+            name: values.name,
+            description: values.description ?? undefined,
+            parentId: values.parentId ?? undefined,
+          })
+        ).unwrap();
         notifications.show({
           title: "Success",
           message: "Position created",
@@ -97,10 +166,10 @@ export default function PositionFormModal({
       }
       dispatch(fetchTree());
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notifications.show({
         title: "Error",
-        message: err.message || "Operation failed",
+        message: err instanceof Error ? err.message : "Operation failed",
         color: "red",
       });
     }
@@ -119,10 +188,13 @@ export default function PositionFormModal({
       });
       dispatch(fetchTree());
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       notifications.show({
         title: "Error",
-        message: err.message || "Cannot delete position (maybe has children?)",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Cannot delete position (maybe has children?)",
         color: "red",
       });
     }
@@ -132,49 +204,92 @@ export default function PositionFormModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={position ? `Edit ${position.name}` : "Create New Position"}
+      title={
+        <Box className="flex items-center gap-2">
+          <IconUser size={20} className="text-[#3b82f6]" />
+          <Text fw={600} size="lg">
+            {position ? "Edit Position" : "Create New Position"}
+          </Text>
+        </Box>
+      }
       size="md"
+      radius="lg"
+      styles={{
+        header: { borderBottom: "1px solid #e5e7eb", padding: "16px 24px" },
+        body: { padding: 24 },
+      }}
     >
-      <LoadingOverlay visible={status === "loading"} />
+      <LoadingOverlay visible={status === "loading"} zIndex={1000} />
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        <TextInput
-          label="Position Name"
-          placeholder="e.g. Chief Technology Officer"
-          error={errors.name?.message}
-          {...register("name")}
-          required
-        />
+      {position && hierarchyPath.length > 0 && (
+        <Paper
+          withBorder
+          p="md"
+          radius="md"
+          mb="lg"
+          style={{ background: "#f9fafb", borderColor: "#e5e7eb" }}
+        >
+          <Text size="xs" fw={600} c="dimmed" tt="uppercase" mb={6}>
+            Position in Hierarchy
+          </Text>
+          <Group gap={4} wrap="wrap">
+            {hierarchyPath.map((name, i) => (
+              <Group key={i} gap={4}>
+                {i > 0 && (
+                  <IconChevronRight size={14} className="text-[#9ca3af]" />
+                )}
+                <Badge
+                  variant="light"
+                  color={i === hierarchyPath.length - 1 ? "blue" : "gray"}
+                  size="sm"
+                >
+                  {name}
+                </Badge>
+              </Group>
+            ))}
+          </Group>
+        </Paper>
+      )}
 
-        <Textarea
-          label="Description"
-          placeholder="Brief description of the role"
-          {...register("description")}
-        />
+      <form onSubmit={handleSubmit(onSubmit)}>
+        <Stack gap="md">
+          <TextInput
+            label="Position Name"
+            placeholder="e.g. Chief Technology Officer"
+            error={errors.name?.message}
+            {...register("name")}
+            required
+            styles={{ input: { borderRadius: 8 } }}
+          />
 
-        <Select
-          label="Reports to (Parent Position)"
-          placeholder="Select parent (leave empty for root)"
-          data={tree
-            .flatMap((root) => [root, ...(root.children || [])])
-            .filter((p) => p.id !== position?.id) // prevent self-reference
-            .map((p) => ({
-              value: p.id,
-              label: `${p.name}${p.parent ? ` (${p.parent.name})` : " (Root)"}`,
-            }))}
-          searchable
-          clearable
-          defaultValue={position?.parent?.id || null}
-          onChange={(val) => setValue("parentId", val || null)}
-        />
+          <Textarea
+            label="Description"
+            placeholder="Brief description of the role (e.g. CTO, Project Manager)"
+            {...register("description")}
+            minRows={2}
+            styles={{ input: { borderRadius: 8 } }}
+          />
 
-        <Group justify="space-between" mt="xl">
-          <Button type="submit" color="blue">
-            {position ? "Update" : "Create"}
+          <Select
+            label="Reports To (Managing Position)"
+            placeholder="Select parent (leave empty for Root / CEO)"
+            data={parentOptions}
+            value={parentId ?? null}
+            searchable
+            clearable
+            onChange={(val) => setValue("parentId", val ?? null)}
+            styles={{ input: { borderRadius: 8 } }}
+          />
+        </Stack>
+
+        <Divider my="xl" />
+
+        <Group justify="space-between" wrap="wrap" gap="sm">
+          <Button type="submit" style={{ backgroundColor: "#3b82f6" }}>
+            {position ? "Update Position" : "Create Position"}
           </Button>
-
           {position && (
-            <Button color="red" variant="outline" onClick={handleDelete}>
+            <Button color="red" variant="light" onClick={handleDelete}>
               Delete Position
             </Button>
           )}

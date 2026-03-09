@@ -1,19 +1,21 @@
-'use client';
+"use client";
 
-import { Tree } from '@mantine/core';
-import { Position } from '../types/position';
+import { Tree, type TreeNodeData } from "@mantine/core";
+import { Position } from "../types/position";
 
 interface PositionTreeProps {
   data: Position[];
   onSelect: (position: Position) => void;
 }
 
-function buildTreeNodes(nodes: Position[]): any[] {
+function buildTreeNodes(nodes: Position[]): TreeNodeData[] {
   return nodes.map((node) => ({
     value: node.id,
-    label: node.name,
-    description: node.description || undefined,
-    children: node.children && node.children.length > 0 ? buildTreeNodes(node.children) : undefined,
+    label: node.description ? `${node.name} (${node.description})` : node.name,
+    children:
+      node.children && node.children.length > 0
+        ? buildTreeNodes(node.children)
+        : undefined,
   }));
 }
 
@@ -27,14 +29,11 @@ export default function PositionTree({ data, onSelect }: PositionTreeProps) {
         <div
           className="cursor-pointer py-1 px-2 hover:bg-blue-50 rounded transition-colors"
           onClick={() => {
-            // We need to find the full node data — here we just use value as id
-            // In real app you can keep a map or pass full data
             const found = findPositionById(data, node.value);
             if (found) onSelect(found);
           }}
         >
           <span className="font-medium">{node.label}</span>
-          {node.description && <span className="text-sm text-gray-500 ml-2">({node.description})</span>}
         </div>
       )}
     />
