@@ -33,7 +33,32 @@ import { Position } from "../types/position";
 const schema = yup.object().shape({
   name: yup.string().required("Position name is required").min(2),
   description: yup.string().nullable().default(""),
-  parentId: yup.string().nullable().default(null),
+  // Hierarchy rule at form level:
+  // - CEO can be created/updated without parent (root).
+  // - All other positions must select a parent.
+  parentId: yup
+    .string()
+    .nullable()
+    .default(null)
+    .when("name", (nameValue: unknown, schema) => {
+      const value =
+        typeof nameValue === "string"
+          ? nameValue.trim().toLowerCase()
+          : undefined;
+      if (!value) {
+        return schema;
+      }
+      if (value === "ceo") {
+        // CEO must not have a parent
+        return schema.test(
+          "ceo-has-no-parent",
+          "CEO cannot report to any other position",
+          (curr) => curr == null,
+        );
+      }
+      // Non-CEO must have a parent
+      return schema.required("Non-root positions must report to a parent");
+    }),
 });
 
 /** Form shape: name required, description and parentId optional/nullable */
@@ -41,6 +66,26 @@ interface PositionFormValues {
   name: string;
   description: string | null;
   parentId: string | null;
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  // Try to read Axios-style error response first
+  if (typeof error === "object" && error !== null && "response" in error) {
+    const resp = (error as any).response;
+    const msg = resp?.data?.message;
+    if (Array.isArray(msg) && msg.length > 0) {
+      return String(msg[0]);
+    }
+    if (typeof msg === "string") {
+      return msg;
+    }
+  }
+
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  return fallback;
 }
 
 /** Flatten tree to all positions recursively for Select options */
@@ -167,9 +212,13 @@ export default function PositionFormModal({
       dispatch(fetchTree());
       onClose();
     } catch (err: unknown) {
+      const message = getErrorMessage(
+        err,
+        "Hierarchy rule violated or server error while saving position.",
+      );
       notifications.show({
-        title: "Error",
-        message: err instanceof Error ? err.message : "Operation failed",
+        title: "Hierarchy error",
+        message,
         color: "red",
       });
     }
@@ -189,12 +238,13 @@ export default function PositionFormModal({
       dispatch(fetchTree());
       onClose();
     } catch (err: unknown) {
+      const message = getErrorMessage(
+        err,
+        "Cannot delete position (maybe has children?)",
+      );
       notifications.show({
         title: "Error",
-        message:
-          err instanceof Error
-            ? err.message
-            : "Cannot delete position (maybe has children?)",
+        message,
         color: "red",
       });
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Title,
@@ -14,6 +14,7 @@ import {
   rem,
   Box,
   Avatar,
+  Table,
 } from "@mantine/core";
 import { IconPlus, IconSearch, IconLayoutGrid } from "@tabler/icons-react";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -27,6 +28,25 @@ const tabs = [
   { id: "directory", label: "Directory" },
   { id: "analytics", label: "Analytics" },
 ];
+
+interface HierarchyRow {
+  position: Position;
+  level: number;
+}
+
+function flattenHierarchy(
+  nodes: Position[],
+  level = 0,
+  acc: HierarchyRow[] = [],
+): HierarchyRow[] {
+  for (const node of nodes) {
+    acc.push({ position: node, level });
+    if (node.children && node.children.length > 0) {
+      flattenHierarchy(node.children, level + 1, acc);
+    }
+  }
+  return acc;
+}
 
 export default function StructurePage() {
   const dispatch = useAppDispatch();
@@ -56,6 +76,11 @@ export default function StructurePage() {
   const filteredTree = search.trim()
     ? filterPositions(tree, search.toLowerCase())
     : tree;
+
+  const flatHierarchy = useMemo(
+    () => flattenHierarchy(filteredTree),
+    [filteredTree],
+  );
 
   return (
     <>
@@ -160,7 +185,63 @@ export default function StructurePage() {
                 Add your first position
               </Button>
             </Center>
-          ) : activeTab === "hierarchy" || activeTab === "directory" ? (
+          ) : activeTab === "hierarchy" ? (
+            <Box className="rounded-xl border border-[#e5e7eb] bg-white shadow-sm overflow-hidden">
+              <Box className="px-4 py-3 border-b border-[#e5e7eb] bg-[#f9fafb]">
+                <Text size="sm" c="dimmed">
+                  Click a row to edit a position • Indentation shows reporting
+                  levels starting from the CEO.
+                </Text>
+              </Box>
+              <Box className="overflow-x-auto">
+                <Table highlightOnHover striped withColumnBorders>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Position</Table.Th>
+                      <Table.Th>Description</Table.Th>
+                      <Table.Th>Reports To</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {flatHierarchy.map(({ position, level }) => (
+                      <Table.Tr
+                        key={position.id}
+                        className="cursor-pointer"
+                        onClick={() => handleSelect(position)}
+                      >
+                        <Table.Td>
+                          <div
+                            className="flex items-center gap-2"
+                            style={{ paddingLeft: level * 20 }}
+                          >
+                            {level > 0 && (
+                              <span className="w-1 h-6 rounded-full bg-[#e5e7eb]" />
+                            )}
+                            <span className="font-medium text-[#111827]">
+                              {position.name}
+                            </span>
+                          </div>
+                        </Table.Td>
+                        <Table.Td className="text-[#4b5563] text-sm max-w-xs">
+                          {position.description || "—"}
+                        </Table.Td>
+                        <Table.Td className="text-[#6b7280] text-sm">
+                          {position.parent?.name ?? "—"}
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+                {flatHierarchy.length === 0 && search.trim() && (
+                  <Center py="xl">
+                    <Text c="dimmed">
+                      No positions match &quot;{search}&quot;
+                    </Text>
+                  </Center>
+                )}
+              </Box>
+            </Box>
+          ) : activeTab === "directory" ? (
             <Box>
               <PositionCardList data={filteredTree} onSelect={handleSelect} />
               {filteredTree.length === 0 && search.trim() && (
